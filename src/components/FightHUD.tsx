@@ -67,7 +67,7 @@ function getBroadcastName(fullName: string): string {
   return parts[parts.length - 1].toUpperCase();
 }
 
-export const FightHUD: React.FC<FightHUDProps> = ({
+export const FightHUD: React.FC<FightHUDProps> = React.memo(({
   hud,
   playerName,
   opponentName,
@@ -1253,4 +1253,4 @@ export const FightHUD: React.FC<FightHUDProps> = ({
       )}
     </div>
   );
-};
+});

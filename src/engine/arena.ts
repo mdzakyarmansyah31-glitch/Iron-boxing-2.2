@@ -491,6 +491,7 @@ export function createBoxingArena(
     const tension = 380;
     const anchorK = 26;
     const damping = 6.2;
+    let anyRopeUpdated = false;
 
     for (let rIdx = 0; rIdx < dynamicRopes.length; rIdx++) {
       const rope = dynamicRopes[rIdx];
@@ -606,11 +607,15 @@ export function createBoxingArena(
         rope.velSag.fill(0);
         rebuildRopeVertices(rope);
         rope.dirty = false;
+        anyRopeUpdated = true;
       } else {
         rebuildRopeVertices(rope);
         rope.dirty = true;
+        anyRopeUpdated = true;
       }
     }
+
+    if (!anyRopeUpdated) return;
 
     // Update vertical rope spacer straps so they move smoothly with the 4 ropes
     for (let s = 0; s < ropeSpacers.length; s++) {

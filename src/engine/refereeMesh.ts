@@ -1029,6 +1029,4 @@ export function updateRefereePose(rig: RefereeRig, state: RefereeAnimState, dt: 
   rig.rightKnee.rotation.x = THREE.MathUtils.damp(rig.rightKnee.rotation.x, rKneeX, dampRate, d);
   rig.rightAnkle.rotation.x = THREE.MathUtils.damp(rig.rightAnkle.rotation.x, rAnkX, dampRate, d);
   rig.rightAnkle.rotation.z = THREE.MathUtils.damp(rig.rightAnkle.rotation.z, rAnkZ, dampRate, d);
-
-  rig.root.updateMatrixWorld(true);
 }

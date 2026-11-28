@@ -36,6 +36,7 @@ import {
   disposeBoxerRig,
   KnockdownStyle,
   resolveFighterMotionProfile,
+  setBoxerRigLowQuality,
   triggerHitPhysicsImpulse,
   triggerKnockdownRagdoll,
   updateBoxerPose,
@@ -158,6 +159,7 @@ interface Particle {
   maxLife: number;
   size: number;
   colorHex: number;
+  isBlood: boolean;
 }
 
 interface ReplayFighterPose {
@@ -294,7 +296,7 @@ export class BoxingSceneController {
   private faceOffParallaxX = 0;
   private faceOffParallaxY = 0;
   private graphicsQuality: GraphicsQuality = 'high';
-  private activeParticleLimit = 56;
+  private activeParticleLimit = 110;
   private isSoftwareGl: boolean;
   private maxAnisotropy = 4;
   private envRT: THREE.WebGLRenderTarget;
@@ -400,10 +402,15 @@ export class BoxingSceneController {
   private cornerAdvice: string | null = null;
   private cornerFocusUsed = false;
 
-  // Particle pool (InstancedMesh)
+  // Particle pool (InstancedMesh) & Blood Canvas Splatters
   private particles: Particle[] = [];
   private particleMesh: THREE.InstancedMesh;
-  private readonly MAX_PARTICLES = 56;
+  private readonly MAX_PARTICLES = 110;
+  private bloodDecalMesh: THREE.InstancedMesh;
+  private readonly MAX_BLOOD_DECALS = 36;
+  private bloodDecalCursor = 0;
+  private oppBloodiedAnnounced = false;
+  private playerBloodiedAnnounced = false;
 
   // Input state (continuous held vs edge actions)
   private analogX = 0;
@@ -431,6 +438,8 @@ export class BoxingSceneController {
   private elapsed = 0;
   private frameId = 0;
   private hudEmitAccum = 0;
+  private crowdLowAccum = 0;
+  private coachLowAccum = 0;
   private disposed = false;
   private onHudUpdate: (snapshot: CombatHudSnapshot) => void;
   private onContextLost?: () => void;
@@ -577,6 +586,7 @@ export class BoxingSceneController {
         maxLife: 0.4,
         size: 1,
         colorHex: 0xffffff,
+        isBlood: false,
       });
       _dummy.position.set(0, -10, 0);
       _dummy.scale.setScalar(0.001);
@@ -590,6 +600,21 @@ export class BoxingSceneController {
     }
     this.particleMesh.computeBoundingSphere();
     this.scene.add(this.particleMesh);
+
+    const decalGeo = new THREE.CircleGeometry(0.052, 7);
+    decalGeo.rotateX(-Math.PI / 2);
+    const decalMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    this.bloodDecalMesh = new THREE.InstancedMesh(decalGeo, decalMat, this.MAX_BLOOD_DECALS);
+    this.bloodDecalMesh.frustumCulled = false;
+    this.clearBloodDecals();
+    this.scene.add(this.bloodDecalMesh);
 
     // Pre-allocate replay ring buffer (zero GC in render loop)
     for (let i = 0; i < this.MAX_REPLAY_FRAMES; i++) {
@@ -716,6 +741,7 @@ export class BoxingSceneController {
     }
     this.faceOffLeftId = null;
     this.faceOffRightId = null;
+    this.clearBloodDecals();
   }
 
   private buildFighterSim(
@@ -737,6 +763,7 @@ export class BoxingSceneController {
       this.maxAnisotropy,
       hasBelt,
     );
+    setBoxerRigLowQuality(rig, this.graphicsQuality === 'low', this.isSoftwareGl);
     rig.root.position.set(posX, 0, posZ);
     rig.root.rotation.y = facingAngle;
     this.scene.add(rig.root);
@@ -808,6 +835,7 @@ export class BoxingSceneController {
         celebrationMode: false,
         celebrationProgress: 0,
         loserCornerMode: false,
+        lowQuality: this.graphicsQuality === 'low',
         ragdoll: createInitialRagdollState(),
       },
       pos: new THREE.Vector3(posX, 0, posZ),
@@ -1284,31 +1312,47 @@ export class BoxingSceneController {
   public setGraphicsQuality(quality: GraphicsQuality) {
     this.graphicsQuality = quality;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const isLow = quality === 'low';
 
-    if (quality === 'low') {
-      this.renderer.setPixelRatio(1);
+    if (isLow) {
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 0.72 : 0.72);
       this.renderer.shadowMap.enabled = false;
       this.keyLight.castShadow = false;
       this.overheadSpot.visible = false;
-      this.arena.crowdMesh.count = Math.min(this.arena.crowdCount, 68);
-      this.activeParticleLimit = 22;
+      this.rimLight.visible = false;
+      this.scene.environmentIntensity = 0.48;
+      this.arena.crowdMesh.count = Math.min(this.arena.crowdCount, 32);
+      this.activeParticleLimit = 48;
       this.renderer.toneMappingExposure = 1.08;
     } else if (quality === 'medium') {
-      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(dpr, 1.35));
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(dpr, 1.3));
       this.renderer.shadowMap.enabled = !this.isSoftwareGl;
       this.keyLight.castShadow = !this.isSoftwareGl;
       this.overheadSpot.visible = true;
-      this.arena.crowdMesh.count = Math.min(this.arena.crowdCount, 140);
-      this.activeParticleLimit = 38;
+      this.rimLight.visible = true;
+      this.scene.environmentIntensity = 0.85;
+      this.arena.crowdMesh.count = Math.min(this.arena.crowdCount, 130);
+      this.activeParticleLimit = 80;
       this.renderer.toneMappingExposure = 1.12;
     } else {
       this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(dpr, 2));
       this.renderer.shadowMap.enabled = !this.isSoftwareGl;
       this.keyLight.castShadow = !this.isSoftwareGl;
       this.overheadSpot.visible = true;
+      this.rimLight.visible = true;
+      this.scene.environmentIntensity = 1.0;
       this.arena.crowdMesh.count = this.arena.crowdCount;
       this.activeParticleLimit = this.MAX_PARTICLES;
       this.renderer.toneMappingExposure = 1.15;
+    }
+
+    if (this.playerSim) {
+      this.playerSim.anim.lowQuality = isLow;
+      setBoxerRigLowQuality(this.playerSim.rig, isLow, this.isSoftwareGl);
+    }
+    if (this.oppSim) {
+      this.oppSim.anim.lowQuality = isLow;
+      setBoxerRigLowQuality(this.oppSim.rig, isLow, this.isSoftwareGl);
     }
     this.renderer.shadowMap.needsUpdate = true;
   }
@@ -1430,6 +1474,8 @@ export class BoxingSceneController {
     this.playerHitPulse = 0;
     this.playerHitSide = 0;
     this.koCanvasThudFired = false;
+    this.oppBloodiedAnnounced = false;
+    this.playerBloodiedAnnounced = false;
     this.summary = {
       landed: 0,
       thrown: 0,
@@ -1788,6 +1834,7 @@ export class BoxingSceneController {
         pt.life = pt.maxLife;
         pt.size = 0.75 + Math.random() * 0.7;
         pt.colorHex = colorHex;
+        pt.isBlood = false;
         spawned++;
       }
     }
@@ -1825,8 +1872,105 @@ export class BoxingSceneController {
         pt.life = pt.maxLife;
         pt.size = 0.7 + Math.random() * 0.85;
         pt.colorHex = colorHex;
+        pt.isBlood = false;
         spawned++;
       }
+    }
+  }
+
+  private clearBloodDecals() {
+    this.bloodDecalCursor = 0;
+    for (let i = 0; i < this.MAX_BLOOD_DECALS; i++) {
+      _dummy.position.set(0, -10, 0);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(0.001);
+      _dummy.updateMatrix();
+      this.bloodDecalMesh.setMatrixAt(i, _dummy.matrix);
+      this.bloodDecalMesh.setColorAt(i, _pColor.setHex(0x88131d));
+    }
+    this.bloodDecalMesh.instanceMatrix.needsUpdate = true;
+    if (this.bloodDecalMesh.instanceColor) {
+      this.bloodDecalMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private spawnBloodDropDecal(x: number, z: number, scale: number, colorHex: number) {
+    if (
+      Math.abs(x) > PLAYABLE_HALF_BOUND - 0.12 ||
+      Math.abs(z) > PLAYABLE_HALF_BOUND - 0.12
+    ) {
+      return;
+    }
+    const idx = this.bloodDecalCursor;
+    this.bloodDecalCursor = (this.bloodDecalCursor + 1) % this.MAX_BLOOD_DECALS;
+    _dummy.position.set(x, 0.009, z);
+    _dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+    _dummy.scale.set(scale * (0.85 + Math.random() * 0.55), 1, scale * (0.75 + Math.random() * 0.5));
+    _dummy.updateMatrix();
+    this.bloodDecalMesh.setMatrixAt(idx, _dummy.matrix);
+    this.bloodDecalMesh.setColorAt(idx, _pColor.setHex(colorHex));
+    this.bloodDecalMesh.instanceMatrix.needsUpdate = true;
+    if (this.bloodDecalMesh.instanceColor) {
+      this.bloodDecalMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private spawnBloodSplatter(
+    pos: THREE.Vector3,
+    dirX: number,
+    dirZ: number,
+    sideBias: number,
+    type: AttackType,
+    isCounter: boolean,
+    hpRatio: number,
+  ) {
+    const severity = 1 + Math.max(0, 0.5 - hpRatio) * 1.1;
+    const baseCount =
+      type === 'jab' ? 11 : type === 'hook' ? 17 : type === 'heavy' ? 19 : 22;
+    const totalCount = Math.min(
+      this.activeParticleLimit,
+      Math.round((baseCount + (isCounter ? 5 : 0)) * (0.95 + (severity - 1) * 0.45)),
+    );
+    const speedScale =
+      (type === 'jab' ? 1.25 : type === 'hook' ? 1.62 : type === 'heavy' ? 1.72 : 1.95) *
+      (isCounter ? 1.18 : 1.0);
+    const isUppercut = type === 'uppercut';
+    const perpX = -dirZ;
+    const perpZ = dirX;
+
+    let spawned = 0;
+    for (let i = 0; i < this.activeParticleLimit && spawned < totalCount; i++) {
+      const pt = this.particles[i];
+      if (!pt.active) {
+        pt.active = true;
+        pt.isBlood = true;
+        pt.x = pos.x + (Math.random() - 0.5) * 0.09;
+        pt.y = pos.y + (Math.random() - 0.5) * 0.08;
+        pt.z = pos.z + (Math.random() - 0.5) * 0.09;
+
+        const fwd = (0.9 + Math.random() * 1.85) * speedScale;
+        const lat = ((Math.random() - 0.5) * 1.65 + sideBias * 1.05) * speedScale;
+        const up = ((isUppercut ? 2.35 : 0.75) + Math.random() * 1.95) * speedScale * 0.72;
+
+        pt.vx = dirX * fwd + perpX * lat;
+        pt.vy = up;
+        pt.vz = dirZ * fwd + perpZ * lat;
+        pt.maxLife = 0.38 + Math.random() * 0.3;
+        pt.life = pt.maxLife;
+        pt.size = (0.92 + Math.random() * 0.98) * (isCounter ? 1.15 : 1.0);
+        pt.colorHex =
+          spawned % 3 === 0 ? 0xdc2626 : spawned % 3 === 1 ? 0x991b1b : 0x7f1d1d;
+        spawned++;
+      }
+    }
+
+    if (type !== 'jab' || isCounter) {
+      this.spawnBloodDropDecal(
+        pos.x + dirX * (0.28 + Math.random() * 0.38) + (Math.random() - 0.5) * 0.28,
+        pos.z + dirZ * (0.28 + Math.random() * 0.38) + (Math.random() - 0.5) * 0.28,
+        0.75 + severity * 0.55,
+        0x7f1d1d,
+      );
     }
   }
 
@@ -1973,6 +2117,8 @@ export class BoxingSceneController {
       this.mode === 'attract'
         ? Math.max(defender.maxHp * 0.4, defender.hp - baseDmg)
         : Math.max(0, defender.hp - baseDmg);
+    const defenderHpRatio = defender.hp / Math.max(1, defender.maxHp);
+    const isBloodied = defenderHpRatio <= 0.5;
     attacker.roundDamage += baseDmg;
     attacker.roundLanded += 1;
     attacker.comboCount += 1;
@@ -1983,7 +2129,10 @@ export class BoxingSceneController {
         (type === 'jab' ? 11 : type === 'hook' ? 20 : type === 'heavy' ? 22 : 24) * powerScale;
       defender.stamina = Math.max(0, defender.stamina - bodyStamDrain);
     } else {
-      defender.bruiseLevel = Math.min(1, defender.bruiseLevel + baseDmg * 0.011);
+      defender.bruiseLevel = Math.min(
+        1,
+        defender.bruiseLevel + baseDmg * (isBloodied ? 0.015 : 0.011),
+      );
     }
 
     if (this.mode === 'fight') {
@@ -2062,6 +2211,27 @@ export class BoxingSceneController {
       type === 'jab' ? 1.05 : 1.4,
       type === 'uppercut' && target === 'head',
     );
+
+    // Blood splatter spray when target health bar is at or below 50%!
+    if (isBloodied) {
+      this.spawnBloodSplatter(
+        _v2,
+        _v1.x,
+        _v1.z,
+        hookSide,
+        type,
+        isCounter,
+        defenderHpRatio,
+      );
+      if (this.mode === 'fight') {
+        if (!defender.isPlayer && !this.oppBloodiedAnnounced) {
+          this.oppBloodiedAnnounced = true;
+          this.setCallout('BLOODIED!', 'red', 1.0);
+        } else if (defender.isPlayer && !this.playerBloodiedAnnounced) {
+          this.playerBloodiedAnnounced = true;
+        }
+      }
+    }
 
     // Hitstop + Camera Shake + Crowd Excitement + Flashes + Sparks
     if (type === 'jab' && !isCounter) {
@@ -3211,6 +3381,7 @@ export class BoxingSceneController {
       pt.life -= dt;
       if (pt.life <= 0) {
         pt.active = false;
+        pt.isBlood = false;
         _dummy.position.set(0, -10, 0);
         _dummy.scale.setScalar(0.001);
         _dummy.updateMatrix();
@@ -3223,7 +3394,17 @@ export class BoxingSceneController {
       pt.z += pt.vz * dt;
       if (pt.y < 0.02) {
         pt.y = 0.02;
-        pt.vy *= -0.3;
+        if (pt.isBlood) {
+          if (Math.random() < 0.42) {
+            this.spawnBloodDropDecal(pt.x, pt.z, 0.45 + Math.random() * 0.65, pt.colorHex);
+          }
+          pt.isBlood = false;
+          pt.vy *= -0.15;
+          pt.vx *= 0.4;
+          pt.vz *= 0.4;
+        } else {
+          pt.vy *= -0.3;
+        }
       }
       const s = pt.size * (pt.life / pt.maxLife);
       _dummy.position.set(pt.x, pt.y, pt.z);
@@ -3483,15 +3664,22 @@ export class BoxingSceneController {
   }
 
   private updateApronCoaches(dt: number) {
+    let stepDt = dt;
+    if (this.graphicsQuality === 'low' && this.phase === 'fighting') {
+      this.coachLowAccum += dt;
+      if (this.coachLowAccum < 0.09) return;
+      stepDt = this.coachLowAccum;
+      this.coachLowAccum = 0;
+    }
     if (this.playerCoachSim) {
-      this.playerCoachSim.anim.time += dt;
+      this.playerCoachSim.anim.time += stepDt;
       this.playerCoachSim.anim.mode = 'apron_support';
-      updateCoachPose(this.playerCoachSim.rig, this.playerCoachSim.anim, dt);
+      updateCoachPose(this.playerCoachSim.rig, this.playerCoachSim.anim, stepDt);
     }
     if (this.oppCoachSim) {
-      this.oppCoachSim.anim.time += dt;
+      this.oppCoachSim.anim.time += stepDt;
       this.oppCoachSim.anim.mode = 'apron_support';
-      updateCoachPose(this.oppCoachSim.rig, this.oppCoachSim.anim, dt);
+      updateCoachPose(this.oppCoachSim.rig, this.oppCoachSim.anim, stepDt);
     }
   }
 
@@ -4023,6 +4211,15 @@ export class BoxingSceneController {
           this.highlightIsCounter ? 0x38bdf8 : 0xfbbf24,
           0.6,
         );
+        this.spawnBloodSplatter(
+          defender.rig.headWorldPos,
+          this.highlightAxisX,
+          this.highlightAxisZ,
+          0.7,
+          this.highlightPunch ?? 'heavy',
+          this.highlightIsCounter,
+          0.12,
+        );
       }
 
       if (this.shakeIntensity > 0.001) {
@@ -4484,7 +4681,15 @@ export class BoxingSceneController {
     if (!this.paused) {
       this.crowdExcitement = THREE.MathUtils.damp(this.crowdExcitement, 0.05, 1.4, dt);
       this.playerHitPulse = Math.max(0, this.playerHitPulse - dt * 3.1);
-      this.arena.updateCrowd(this.elapsed, this.crowdExcitement, dt);
+      if (this.graphicsQuality === 'low') {
+        this.crowdLowAccum += dt;
+        if (this.crowdLowAccum >= 0.075) {
+          this.arena.updateCrowd(this.elapsed, this.crowdExcitement, this.crowdLowAccum);
+          this.crowdLowAccum = 0;
+        }
+      } else {
+        this.arena.updateCrowd(this.elapsed, this.crowdExcitement, dt);
+      }
 
       if (this.mode === 'attract') {
         if (this.playerSim && this.oppSim) {
@@ -4630,7 +4835,8 @@ export class BoxingSceneController {
         soundEngine.updateCrowdAmbience(phaseExcitement);
 
         this.hudEmitAccum += dt;
-        if (this.hudEmitAccum >= 0.05) {
+        const hudInterval = this.graphicsQuality === 'low' ? 0.075 : 0.05;
+        if (this.hudEmitAccum >= hudInterval) {
           this.hudEmitAccum = 0;
           this.emitHud();
         }
@@ -4664,6 +4870,8 @@ export class BoxingSceneController {
     this.tunnelArena.dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
+    this.bloodDecalMesh.geometry.dispose();
+    (this.bloodDecalMesh.material as THREE.Material).dispose();
     this.envRT.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

@@ -14,7 +14,7 @@ const QUALITY_OPTIONS: {
   label: string;
   hint: string;
 }[] = [
-  { id: 'low', label: 'Low', hint: '1x scale, shadows off, fastest FPS' },
+  { id: 'low', label: 'Low', hint: '0.72x scale, shadows off, fastest FPS' },
   { id: 'medium', label: 'Medium', hint: 'Balanced shadows, medium crowd' },
   { id: 'high', label: 'High', hint: 'Full HD scale, full crowd & arena lights' },
 ];

@@ -169,6 +169,7 @@ export interface BoxerAnimState {
   neutralWalkMode?: boolean;
   faceOffMode?: boolean;
   faceOffSwitchProgress?: number;
+  lowQuality?: boolean;
   ragdoll: RagdollBodyState;
 }
 
@@ -3921,6 +3922,25 @@ export function evaluateBipedalWalkCycle(
 
 const _boxerWalkOut = createBipedalWalkCycle();
 
+export function setBoxerRigLowQuality(
+  rig: BoxerRig,
+  low: boolean,
+  isSoftwareGl = false,
+): void {
+  const disableCoat = low || isSoftwareGl;
+  const setCoat = (mat: THREE.MeshPhysicalMaterial, val: number) => {
+    const next = disableCoat ? 0 : val;
+    if ((mat.clearcoat > 0) !== (next > 0)) {
+      mat.needsUpdate = true;
+    }
+    mat.clearcoat = next;
+  };
+  setCoat(rig.skinMat, 0.24);
+  setCoat(rig.torsoMat, 0.24);
+  setCoat(rig.headMat, 0.18);
+  setCoat(rig.gloveMat, 0.58);
+}
+
 export function updateBoxerPose(rig: BoxerRig, state: BoxerAnimState, dt: number) {
   const d = Math.min(dt, 0.05);
   const mirror = state.stance === 'Southpaw' ? -1 : 1;
@@ -3937,17 +3957,19 @@ export function updateBoxerPose(rig: BoxerRig, state: BoxerAnimState, dt: number
 
   const sweat = THREE.MathUtils.clamp(state.sweatLevel ?? 0, 0, 1);
   const bruise = THREE.MathUtils.clamp(state.bruiseLevel ?? 0, 0, 1);
-  if (rig.skinMat.clearcoat > 0) {
-    rig.skinMat.clearcoat = 0.24 + sweat * 0.56;
-    rig.skinMat.clearcoatRoughness = Math.max(0.14, 0.4 - sweat * 0.24);
-  }
-  if (rig.torsoMat.clearcoat > 0) {
-    rig.torsoMat.clearcoat = 0.24 + sweat * 0.62;
-    rig.torsoMat.clearcoatRoughness = Math.max(0.12, 0.4 - sweat * 0.26);
-  }
-  if (rig.headMat.clearcoat > 0) {
-    rig.headMat.clearcoat = 0.18 + sweat * 0.54;
-    rig.headMat.clearcoatRoughness = Math.max(0.16, 0.46 - sweat * 0.26);
+  if (!state.lowQuality) {
+    if (rig.skinMat.clearcoat > 0) {
+      rig.skinMat.clearcoat = 0.24 + sweat * 0.56;
+      rig.skinMat.clearcoatRoughness = Math.max(0.14, 0.4 - sweat * 0.24);
+    }
+    if (rig.torsoMat.clearcoat > 0) {
+      rig.torsoMat.clearcoat = 0.24 + sweat * 0.62;
+      rig.torsoMat.clearcoatRoughness = Math.max(0.12, 0.4 - sweat * 0.26);
+    }
+    if (rig.headMat.clearcoat > 0) {
+      rig.headMat.clearcoat = 0.18 + sweat * 0.54;
+      rig.headMat.clearcoatRoughness = Math.max(0.16, 0.46 - sweat * 0.26);
+    }
   }
   rig.headMat.color.setRGB(1 - bruise * 0.14, 1 - bruise * 0.28, 1 - bruise * 0.2);
 

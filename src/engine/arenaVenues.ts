@@ -391,25 +391,26 @@ function buildCrowdFromPlacements(
   };
 
   const updateVenue = (time: number, excitement: number, dt: number) => {
-    if (count > 0) {
+    const activeCount = Math.min(count, crowdMesh.count);
+    if (activeCount > 0) {
       const amp = 0.025 + excitement * 0.2;
       const speed = 2.6 + excitement * 7.8;
-      for (let i = 0; i < count; i++) {
-        const bx = crowdBaseMatrices[i * 4 + 0];
+      const arr = crowdMesh.instanceMatrix.array as Float32Array;
+      for (let i = 0; i < activeCount; i++) {
         const by = crowdBaseMatrices[i * 4 + 1];
-        const bz = crowdBaseMatrices[i * 4 + 2];
         const phase = crowdBaseMatrices[i * 4 + 3];
         const bob = Math.max(0, Math.sin(time * speed + phase)) * amp;
-        dummy.position.set(bx, by + bob, bz);
-        dummy.lookAt(0, by + bob, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        crowdMesh.setMatrixAt(i, dummy.matrix);
+        arr[i * 16 + 13] = by + bob;
       }
       crowdMesh.instanceMatrix.needsUpdate = true;
     }
 
     if (flashMesh && FLASH_COUNT > 0) {
+      if (activeCount <= 40) {
+        if (flashMesh.visible) flashMesh.visible = false;
+        return;
+      }
+      if (!flashMesh.visible) flashMesh.visible = true;
       if (excitement > 0.35 && time >= nextAutoFlashTime) {
         triggerCameraFlash(excitement > 0.72 ? 3 : 1);
         nextAutoFlashTime = time + Math.max(0.22, 1.35 - excitement * 1.05);
